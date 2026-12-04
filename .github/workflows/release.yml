@@ -1,0 +1,72 @@
+name: Build and release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and publish, for example v1.0.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      CGO_ENABLED: '0'
+    steps:
+      - name: Validate tag
+        shell: bash
+        run: |
+          if [[ "$RELEASE_TAG" != v* ]] || ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo "Use a valid tag starting with v." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Verify
+        run: go test ./...
+      - name: Build and package
+        shell: bash
+        run: |
+          mkdir -p dist
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              file="knocker-client-$os-$arch"
+              if [[ "$os" == windows ]]; then
+                file+=".exe"
+              fi
+              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$file" .
+              case "$os" in
+                linux) tar -C dist -czf "dist/$file.tar.gz" "$file" ;;
+                darwin|windows) zip -X -q -j "dist/${file%.exe}.zip" "dist/$file" ;;
+              esac
+            done
+          done
+          cd dist
+          sha256sum knocker-client-* > checksums.txt
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
