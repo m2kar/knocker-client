@@ -26,7 +26,7 @@
         <Component Id="SharedConfig" Guid="6CEE714D-7B5B-4B5E-A66D-5719EE362AD8" Permanent="yes">
           <CreateFolder>
             <PermissionEx Id="ConfigAcl" Condition="NOT WIX_UPGRADE_DETECTED"
-                          Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;[UserSID])" />
+                          Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;&lt;[%USERDOMAIN]\[%USERNAME]&gt;)" />
           </CreateFolder>
         </Component>
       </Directory>

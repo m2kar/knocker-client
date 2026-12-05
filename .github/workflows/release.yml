@@ -176,7 +176,10 @@ jobs:
             $arguments = @($operation, ('"{0}"' -f $msi), "/qn", "/norestart", "/l*v", ('"{0}"' -f $log))
             $result = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
             if ($result.ExitCode -ne 0) {
-              if (Test-Path $log) { Get-Content $log -Tail 100 }
+              if (Test-Path $log) {
+                Get-Content $log -Tail 35
+                Select-String -Path $log -Pattern 'Return value 3|Error [0-9]{4}|SDDL' -Context 5, 2
+              }
               throw "Windows Installer exited with $($result.ExitCode)."
             }
           }
