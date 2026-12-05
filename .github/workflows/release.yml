@@ -28,8 +28,8 @@ jobs:
       - name: Validate tag
         shell: bash
         run: |
-          if [[ "$RELEASE_TAG" != v* ]] || ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
-            echo "Use a valid tag starting with v." >&2
+          if [[ "$RELEASE_TAG" != v* || "$RELEASE_TAG" == */* ]] || ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo "Use a valid tag starting with v and containing no slashes." >&2
             exit 1
           fi
       - uses: actions/checkout@v6
@@ -58,8 +58,16 @@ jobs:
               esac
             done
           done
+      - name: Package PWA and verify checksums
+        shell: bash
+        run: |
+          pwa_files=(index.html style.css app.js manifest.json sw.js icon.svg)
+          pwa_name="knocker-pwa-$RELEASE_TAG"
+          tar -czf "dist/$pwa_name.tar.gz" -C pwa "${pwa_files[@]}"
+          zip -X -q -j "dist/$pwa_name.zip" "${pwa_files[@]/#/pwa/}"
           cd dist
-          sha256sum knocker-client-* > checksums.txt
+          sha256sum knocker-client-* knocker-pwa-* > checksums.txt
+          sha256sum -c checksums.txt
       - name: Publish
         shell: bash
         env:

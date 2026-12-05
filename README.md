@@ -61,6 +61,10 @@ knocker-client [-c 配置文件] [run|knock|off|install|uninstall|start|stop|res
 
 密码以明文保存在本地配置中。Unix 文件以 `0600` 写入，Windows 配置目录需保持当前用户可访问的账户 ACL。配置中的 HTTPS 地址应指向你的 Labean 实例，IP 端点返回纯文本公网单播地址。服务通过系统信任库校验 TLS。关闭强制 IPv4 后可处理公网 IPv6。手动注销会影响共享当前公网 IP 的设备。守护进程正常退出时默认保留现有放行。
 
+## 手机与网页端
+
+Knocker PWA 随 Release 提供，可通过 Nginx 或 Caddy 托管，并添加到手机主屏幕。部署与安装步骤见 [PWA 使用说明](pwa/README.md)。
+
 ## 构建与发布
 
 ```sh
@@ -68,4 +72,4 @@ go test ./...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" .
 ```
 
-推送 `v*` 标签触发 GitHub Actions 发布，也可手动输入已有的版本标签触发。每个 Release 包含六种系统与架构的二进制、对应压缩包和 SHA-256 清单。
+推送 `v*` 标签触发 GitHub Actions 发布，也可手动输入已有的版本标签触发。每个 Release 包含六种系统与架构的二进制、对应压缩包、两个 PWA 静态包和 SHA-256 清单。

@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "Knocker",
+  "short_name": "Knocker",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#edf3f0",
+  "theme_color": "#edf3f0",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
