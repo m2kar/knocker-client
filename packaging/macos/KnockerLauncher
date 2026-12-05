@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+dir=$(CDPATH= cd -P "$(dirname "$0")" && pwd -P)
+binary=$dir/knocker-client
+
+case "$dir" in
+    /Volumes/*|*/AppTranslocation/*)
+        exec /usr/bin/osascript -e 'display alert "请先安装 Knocker Client" message "将 Knocker Client 拖入「应用程序」文件夹，然后从那里打开。" as warning'
+        ;;
+esac
+
+exec /usr/bin/osascript - "$binary" <<'APPLESCRIPT'
+on run argv
+    set commandLine to quoted form of item 1 of argv
+    tell application "Terminal"
+        do script commandLine
+        activate
+    end tell
+end run
+APPLESCRIPT

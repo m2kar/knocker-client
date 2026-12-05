@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Knocker Client" Manufacturer="Knocker Client" Version="$(var.ProductVersion)"
+           UpgradeCode="4A55B9CA-FD39-4F8F-949B-8DB174C0A69B" Scope="perMachine"
+           InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Knocker Client is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Knocker Client">
+        <Component Id="Program" Guid="*">
+          <File Id="KnockerExecutable" Name="knocker-client.exe" Source="$(var.ExecutablePath)" KeyPath="yes" />
+          <Environment Id="AddSystemPath" Name="PATH" Value="[INSTALLFOLDER]" Part="last"
+                       Action="set" System="yes" />
+          <ServiceControl Id="KnockerServiceCleanup" Name="KnockerClient"
+                          Stop="uninstall" Remove="uninstall" Wait="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="ConfigFolder" Name="knocker-client">
+        <Component Id="SharedConfig" Guid="6CEE714D-7B5B-4B5E-A66D-5719EE362AD8" Permanent="yes">
+          <CreateFolder>
+            <PermissionEx Id="ConfigAcl" Condition="NOT WIX_UPGRADE_DETECTED"
+                          Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;[UserSID])" />
+          </CreateFolder>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartShortcut" Guid="*">
+        <Shortcut Id="KnockerStart" Name="Knocker Client" Target="[#KnockerExecutable]"
+                  WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RegistryValue Root="HKLM" Key="Software\KnockerClient" Name="StartShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*">
+        <Shortcut Id="KnockerDesktop" Name="Knocker Client" Target="[#KnockerExecutable]"
+                  WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RegistryValue Root="HKLM" Key="Software\KnockerClient" Name="DesktopShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Application" Title="Knocker Client" Level="1" AllowAbsent="no">
+      <ComponentRef Id="Program" />
+      <ComponentRef Id="SharedConfig" />
+      <ComponentRef Id="StartShortcut" />
+      <Feature Id="DesktopIcon" Title="Desktop shortcut" Level="2">
+        <ComponentRef Id="DesktopShortcut" />
+      </Feature>
+    </Feature>
+
+    <WixVariable Id="WixUILicenseRtf" Value="packaging/windows/SetupNotice.rtf" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+  </Package>
+</Wix>
