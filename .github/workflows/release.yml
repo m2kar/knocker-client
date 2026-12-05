@@ -1,30 +1,20 @@
-name: Build and release
+name: Publish Knocker Client v0.4.0
 
 on:
   push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Existing tag to build, for example v0.3.0'
-        required: true
-        type: string
-      publish:
-        description: 'Publish to GitHub Releases'
-        type: boolean
-        default: false
+    branches:
+      - release/v0.4.0
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-v0.4.0
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  SOURCE_REF: refs/tags/${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: v0.4.0
+  SOURCE_REF: c33cad5c6c752e85afa085faedb1aadd5f638664
 
 jobs:
   test:
@@ -242,14 +232,13 @@ jobs:
           LC_ALL=C printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
           sha256sum -c checksums.txt
       - name: Save dry-run assets
-        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        if: false
         uses: actions/upload-artifact@v4
         with:
           name: release-assets-${{ env.RELEASE_TAG }}
           path: dist
           if-no-files-found: error
       - name: Publish GitHub Release
-        if: github.event_name == 'push' || inputs.publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -259,6 +248,20 @@ jobs:
             gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Knocker Client $RELEASE_TAG" \
+            gh release create "$RELEASE_TAG" dist/* --target "$SOURCE_REF" --title "Knocker Client $RELEASE_TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md" --repo "$GITHUB_REPOSITORY"
           fi
+      - name: Remove the three superseded releases, tags, and release branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)"
+          ready="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft --jq '(.isDraft == false) and ((.assets | length) == 8)')"
+          test "$actual" = "$SOURCE_REF"
+          test "$ready" = true
+          for old in v0.1.0 v0.2.0 v0.3.0; do
+            gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/release/$old"
+          done
