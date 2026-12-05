@@ -2,20 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
-const (
-	userAgent = "knocker-client/1.0"
-	maxIPBody = 256
-)
+var userAgent = "knocker-client/" + version
+
+const maxIPBody = 256
 
 type knockClient struct {
 	config config
@@ -55,13 +57,15 @@ func (c *knockClient) get(ctx context.Context, operation, endpoint string, readB
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var networkErr net.Error
-		if errors.As(err, &networkErr) && networkErr.Timeout() {
-			return nil, fmt.Errorf("%s: 请求超时", operation)
-		}
-		return nil, fmt.Errorf("%s: HTTPS 请求失败，请检查网络及服务端 TLS 配置", operation)
+		return nil, fmt.Errorf("%s: %s", operation, networkErrorText(err))
 	}
 	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return nil, fmt.Errorf("%s: 认证失败，请检查用户名或密码（HTTP 401）", operation)
+	case http.StatusForbidden:
+		return nil, fmt.Errorf("%s: 服务端拒绝访问，请检查账号权限（HTTP 403）", operation)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("%s: HTTP %d", operation, resp.StatusCode)
 	}
@@ -70,12 +74,30 @@ func (c *knockClient) get(ctx context.Context, operation, endpoint string, readB
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxIPBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("%s: 读取响应: %w", operation, err)
+		return nil, fmt.Errorf("%s: 读取响应失败（%s）", operation, networkErrorText(err))
 	}
 	if len(body) > maxIPBody {
 		return nil, fmt.Errorf("%s: 响应过长", operation)
 	}
 	return body, nil
+}
+
+func networkErrorText(err error) string {
+	var dns *net.DNSError
+	var certificate *tls.CertificateVerificationError
+	var networkErr net.Error
+	switch {
+	case errors.As(err, &dns):
+		return "DNS 解析失败，请检查域名和网络"
+	case errors.Is(err, syscall.ECONNREFUSED), runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10061)):
+		return "连接被拒绝，请检查服务端是否监听"
+	case errors.As(err, &certificate):
+		return "TLS 证书验证失败，请检查证书和系统时间"
+	case errors.As(err, &networkErr) && networkErr.Timeout():
+		return "请求超时"
+	default:
+		return "HTTPS 请求失败，请检查网络及服务端 TLS 配置"
+	}
 }
 
 var nonPublicIPRanges = []netip.Prefix{
@@ -162,22 +184,43 @@ type daemonLogger interface {
 	Warning(...interface{}) error
 }
 
-func (c *knockClient) runDaemon(ctx context.Context, logger daemonLogger) {
-	ticker := time.NewTicker(time.Duration(c.config.CheckIntervalSec) * time.Second)
-	defer ticker.Stop()
+func retryDelay(interval time.Duration, failures int) time.Duration {
+	short := [...]time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second}
+	if failures > 0 && failures <= len(short) {
+		return min(interval, short[failures-1])
+	}
+	return interval
+}
+
+func (c *knockClient) runDaemon(ctx context.Context, logger daemonLogger, path string) {
+	interval := time.Duration(c.config.CheckIntervalSec) * time.Second
 	var state daemonState
+	snapshot, _ := readSnapshot(path)
+	failures := 0
 	for ctx.Err() == nil {
 		renewed, err := c.checkAndRenew(ctx, &state, time.Now)
-		switch {
-		case err != nil && ctx.Err() == nil:
-			_ = logger.Warning(err.Error())
-		case renewed:
-			_ = logger.Info("已放行公网 IP ", state.lastIP.String())
+		if ctx.Err() != nil {
+			break
 		}
+		snapshot.record(state, renewed, err, time.Now())
+		if writeErr := writeJSON(statePath(path), snapshot); writeErr != nil {
+			_ = logger.Warning("写入后台状态失败: ", writeErr.Error())
+		}
+		if err != nil {
+			failures = min(failures+1, 4)
+			_ = logger.Warning(err.Error())
+		} else {
+			failures = 0
+			if renewed {
+				_ = logger.Info("已放行公网 IP ", state.lastIP.String())
+			}
+		}
+		timer := time.NewTimer(retryDelay(interval, failures))
 		select {
 		case <-ctx.Done():
-		case <-ticker.C:
+		case <-timer.C:
 		}
+		timer.Stop()
 	}
 	// Use an independent deadline because the daemon context has been cancelled.
 	if c.config.OffOnExit {

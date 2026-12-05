@@ -14,7 +14,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) || cfg != defaultConfig() {
 		t.Fatalf("missing file: got %v, defaults matched: %t", err, cfg == defaultConfig())
 	}
-	if cfg.Password != "" || cfg.Username != "rui" || cfg.CheckIntervalSec != 60 ||
+	if cfg.Password != "" || cfg.Username != "" || cfg.CheckIntervalSec != 60 ||
 		cfg.ForceRenewSec != 14400 || !cfg.ForceIPv4 || cfg.OffOnExit {
 		t.Fatal("unexpected defaults")
 	}
@@ -96,6 +96,12 @@ func TestConfigPath(t *testing.T) {
 	}
 	got, err := configPath("")
 	want := filepath.Join(dir, "knocker-client", "config.json")
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		want = "/etc/knocker-client/config.json"
+	}
+	if runtime.GOOS == "windows" {
+		want = filepath.Join(os.Getenv("ProgramData"), "knocker-client", "config.json")
+	}
 	if err != nil || got != want || !filepath.IsAbs(got) {
 		t.Fatalf("default config path = %q, error %v, want %q", got, err, want)
 	}

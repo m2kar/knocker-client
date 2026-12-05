@@ -4,25 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/kardianos/service"
 )
 
-func runTUI(path string, cfg config) error {
+func runTUI(path string, cfg config, migrateLegacy bool) error {
 	ctx := context.Background()
 	manager, managerErr := newService(path, &daemonProgram{})
 	message := ""
-	if cfg.Password == "" {
-		fmt.Println("初始化 Knocker Client")
+	ipText := "可选择刷新公网 IP"
+	if cfg.validateReady() != nil || migrateLegacy {
+		if migrateLegacy {
+			fmt.Println("检测到旧版用户配置。保存后将迁移到共享目录：", path)
+		} else {
+			fmt.Println("初始化 Knocker Client")
+		}
 		if err := editConfig(path, &cfg); err != nil {
 			return err
 		}
 		fmt.Println("正在测试服务端连通性…")
-		ip, err := newKnockClient(cfg).publicIP(ctx)
+		ip, err := refreshIP(ctx, newKnockClient(cfg))
 		if err == nil {
+			ipText = ip.String()
 			fmt.Println("连通性测试通过，公网 IP", ip)
 		} else {
 			fmt.Println("连通性测试失败：", err)
@@ -50,23 +58,17 @@ func runTUI(path string, cfg config) error {
 		if managerErr == nil {
 			status, statusErr = serviceStatus(manager)
 		}
-		ip, ipErr := client.publicIP(ctx)
-		ipText := "获取失败"
-		if ipErr != nil {
-			ipText = ipErr.Error()
-		} else {
-			ipText = ip.String()
-		}
-
 		options := []huh.Option[string]{
 			huh.NewOption("立即放行当前 IP", "knock"),
 			huh.NewOption("注销当前 IP 放行", "off"),
+			huh.NewOption("刷新公网 IP 和后台状态", "refresh"),
 		}
 		switch {
 		case errors.Is(statusErr, service.ErrNotInstalled):
 			options = append(options, huh.NewOption("安装并启动后台自启服务", "install"))
 		case statusErr == nil && status == service.StatusRunning:
 			options = append(options, huh.NewOption("重启后台服务", "restart"),
+				huh.NewOption("停止后台服务", "stop"),
 				huh.NewOption("停止并卸载后台服务", "uninstall"))
 		case statusErr == nil && status == service.StatusStopped:
 			options = append(options, huh.NewOption("启动后台自启服务", "start"),
@@ -75,13 +77,13 @@ func runTUI(path string, cfg config) error {
 		options = append(options, huh.NewOption("修改账号密码与参数配置", "edit"),
 			huh.NewOption("退出", "quit"))
 
-		description := fmt.Sprintf("配置文件  %s\n公网 IP   %s\n后台服务  %s",
-			path, ipText, serviceStatusText(status, statusErr))
+		description := fmt.Sprintf("配置文件  %s\n公网 IP   %s\n后台服务  %s\n%s",
+			path, ipText, serviceStatusText(status, statusErr), snapshotText(path))
 		if message != "" {
 			description += "\n\n" + message
 		}
 		var action string
-		err := huh.NewSelect[string]().Title("Knocker Client").Description(description).
+		err := huh.NewSelect[string]().Title("Knocker Client " + version).Description(description).
 			Options(options...).Value(&action).Run()
 		if err != nil {
 			return err
@@ -92,9 +94,21 @@ func runTUI(path string, cfg config) error {
 		case "quit":
 			return nil
 		case "knock", "off":
-			message, err = manualAction(ctx, client, action)
+			var ip netip.Addr
+			ip, message, err = manualAction(ctx, client, action)
+			if ip.IsValid() {
+				ipText = ip.String()
+			}
 			if err != nil {
 				message = err.Error()
+			}
+		case "refresh":
+			fmt.Println("正在刷新公网 IP…")
+			ip, err := refreshIP(ctx, client)
+			if err != nil {
+				message = err.Error()
+			} else {
+				ipText = ip.String()
 			}
 		case "edit":
 			err := editConfig(path, &cfg)
@@ -104,14 +118,31 @@ func runTUI(path string, cfg config) error {
 				message = err.Error()
 			default:
 				message = "配置已保存"
+				ipText = "可选择刷新公网 IP"
 				if statusErr == nil && status == service.StatusRunning {
-					message += "。重启后台服务后生效"
+					var restart bool
+					err := huh.NewConfirm().Title("是否立即重启后台服务使新配置生效？").
+						Affirmative("重启").Negative("稍后").Value(&restart).Run()
+					if err != nil && !errors.Is(err, huh.ErrUserAborted) {
+						return err
+					}
+					if err == nil && restart {
+						message += "。" + performServiceAction(manager, "restart")
+					} else {
+						message += "。重启后台服务后生效"
+					}
 				}
 			}
 		default:
 			message = performServiceAction(manager, action)
 		}
 	}
+}
+
+func refreshIP(ctx context.Context, client *knockClient) (netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return client.publicIP(ctx)
 }
 
 func performServiceAction(s service.Service, action string) string {
@@ -123,6 +154,8 @@ func performServiceAction(s service.Service, action string) string {
 		return "后台服务已卸载"
 	case "restart":
 		return "后台服务已重启"
+	case "stop":
+		return "后台服务已停止"
 	default:
 		return "后台服务已启动"
 	}

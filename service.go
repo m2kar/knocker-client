@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/kardianos/service"
 )
@@ -35,6 +36,9 @@ func (p *daemonProgram) Start(s service.Service) error {
 	}
 	if err != nil {
 		err = fmt.Errorf("守护进程配置: %w", err)
+		snapshot, _ := readSnapshot(p.path)
+		snapshot.record(daemonState{}, false, err, time.Now())
+		_ = writeJSON(statePath(p.path), snapshot)
 		if !service.Interactive() {
 			_ = logger.Error(err.Error())
 		}
@@ -45,7 +49,7 @@ func (p *daemonProgram) Start(s service.Service) error {
 	p.cancel, p.done = cancel, make(chan struct{})
 	go func() {
 		defer close(p.done)
-		client.runDaemon(ctx, logger)
+		client.runDaemon(ctx, logger, p.path)
 	}()
 	return nil
 }
@@ -83,14 +87,24 @@ func serviceStatus(s service.Service) (service.Status, error) {
 	return status, err
 }
 
-func serviceAction(s service.Service, action string) error {
+func serviceAction(s service.Service, action string) (err error) {
+	defer func() { err = servicePermissionError(err) }()
 	switch action {
 	case "install":
-		if err := s.Install(); err != nil {
-			if runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) ||
-				strings.Contains(strings.ToLower(err.Error()), "access is denied")) {
-				return errors.New("权限不足：请关闭窗口，右键点击 knocker-client.exe 选择「以管理员身份运行」后再执行安装。")
+		if runtime.GOOS == "darwin" {
+			executable, err := os.Executable()
+			if err != nil {
+				return err
 			}
+			resolved, err := filepath.EvalSymlinks(executable)
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(resolved, "/Volumes/") || strings.Contains(resolved, "/AppTranslocation/") {
+				return errors.New("请先将 Knocker Client 拖入「应用程序」文件夹，从那里打开再安装后台服务")
+			}
+		}
+		if err := s.Install(); err != nil {
 			return err
 		}
 		if err := s.Start(); err != nil {
@@ -127,6 +141,14 @@ func serviceAction(s service.Service, action string) error {
 		return fmt.Errorf("未知服务操作 %q", action)
 	}
 	return nil
+}
+
+func servicePermissionError(err error) error {
+	if err != nil && runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) ||
+		strings.Contains(strings.ToLower(err.Error()), "access is denied")) {
+		return errors.New("权限不足：请在开始菜单右键 Knocker Client 选择「以管理员身份运行」，或从管理员终端重新执行服务命令。")
+	}
+	return err
 }
 
 func serviceStatusText(status service.Status, err error) string {

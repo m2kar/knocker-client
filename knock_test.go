@@ -55,6 +55,7 @@ func mockClient(t *testing.T, handler http.HandlerFunc) *knockClient {
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
 	cfg := defaultConfig()
+	cfg.Username = "tester"
 	cfg.IPURL, cfg.OnURL, cfg.OffURL = server.URL+"/ip", server.URL+"/all/on", server.URL+"/all/off"
 	cfg.Password = "test-password"
 	client := newKnockClient(cfg)
@@ -72,7 +73,7 @@ func TestCheckAndRenew(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		user, password, ok := r.BasicAuth()
-		if !ok || user != "rui" || password != "test-password" ||
+		if !ok || user != "tester" || password != "test-password" ||
 			r.UserAgent() != userAgent || r.Method != http.MethodGet || !r.Close {
 			t.Error("missing expected request headers, authentication or method")
 		}
@@ -172,7 +173,7 @@ func TestDaemonOffOnExit(t *testing.T) {
 			client.config.OffOnExit = enabled
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			client.runDaemon(ctx, silentLogger{})
+			client.runDaemon(ctx, silentLogger{}, t.TempDir()+"/config.json")
 			select {
 			case path := <-calls:
 				if !enabled || path != "/all/off" {

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -27,7 +28,7 @@ func defaultConfig() config {
 	const base = "https://knock.m2kar.cn"
 	return config{
 		IPURL: base + "/ip", OnURL: base + "/all/on", OffURL: base + "/all/off",
-		Username: "rui", CheckIntervalSec: 60, ForceRenewSec: 14400, ForceIPv4: true,
+		CheckIntervalSec: 60, ForceRenewSec: 14400, ForceIPv4: true,
 	}
 }
 
@@ -35,6 +36,20 @@ func configPath(override string) (string, error) {
 	if override != "" {
 		return filepath.Abs(override)
 	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		return "/etc/knocker-client/config.json", nil
+	}
+	if runtime.GOOS == "windows" {
+		programData := os.Getenv("ProgramData")
+		if !filepath.IsAbs(programData) {
+			return "", errors.New("无法定位 Windows ProgramData 配置目录")
+		}
+		return filepath.Join(programData, "knocker-client", "config.json"), nil
+	}
+	return userConfigPath()
+}
+
+func userConfigPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("定位用户配置目录: %w", err)
@@ -63,19 +78,23 @@ func saveConfig(path string, cfg config) error {
 	if err := cfg.validateSettings(); err != nil {
 		return err
 	}
+	return writeJSON(path, cfg)
+}
+
+func writeJSON(path string, value any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	// CreateTemp opens the file with mode 0600. Rename only after a complete write.
-	f, err := os.CreateTemp(dir, ".knocker-config-*")
+	f, err := os.CreateTemp(dir, ".knocker-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
 	encoder := json.NewEncoder(f)
 	encoder.SetIndent("", "  ")
-	writeErr := encoder.Encode(cfg)
+	writeErr := encoder.Encode(value)
 	if writeErr == nil {
 		writeErr = f.Sync()
 	}
@@ -118,8 +137,10 @@ func (cfg config) validateSettings() error {
 			return fmt.Errorf("%s: %w", field.name, err)
 		}
 	}
-	if err := validateUsername(cfg.Username); err != nil {
-		return fmt.Errorf("username: %w", err)
+	if cfg.Username != "" {
+		if err := validateUsername(cfg.Username); err != nil {
+			return fmt.Errorf("username: %w", err)
+		}
 	}
 	if err := validateInterval(cfg.CheckIntervalSec); err != nil {
 		return fmt.Errorf("check_interval_sec: %w", err)
@@ -133,6 +154,9 @@ func (cfg config) validateSettings() error {
 func (cfg config) validateReady() error {
 	if err := cfg.validateSettings(); err != nil {
 		return err
+	}
+	if cfg.Username == "" {
+		return errors.New("用户名为空，请先无参数启动并配置账号")
 	}
 	if cfg.Password == "" {
 		return errors.New("password 为空，请先无参数启动并配置账号")
