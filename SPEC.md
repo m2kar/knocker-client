@@ -1,57 +1,23 @@
-# knocker-client 技术设计规格书
+# knocker-client 技术规格
 
-## 1. 项目定位
+## 1. 运行方式
 
-为自托管 [Labean Web 敲门服务](https://knock.m2kar.cn) 提供 Linux、Windows、macOS 客户端。应用用纯 Go 构建，`CGO_ENABLED=0`。同一个二进制既可显示交互式 TUI，也可由系统服务管理器启动守护进程。
+同一个 Go 程序提供终端 TUI、CLI 和后台服务。无子命令进入 TUI。支持 `knock`、`off`、`install`、`uninstall`、`start`、`stop`、`restart`、`run`、`status`、`version`。配置参数 `-c` 可在子命令前后使用。
 
-无子命令时进入 TUI。Windows 从资源管理器双击，macOS 从 Finder 打开，Linux 在终端或 SSH 会话运行。有子命令时适用于自动化部署。运行状态实时计算，持久配置以单个 JSON 文件保存。
+`version` 缺省为 `dev`，发布构建以 `-X main.version=<tag>` 注入。TUI、`version`、`-v`、`--version` 和 HTTP User-Agent 采用同一版本号。PWA 的接口与静态部署规格见 [pwa/SPEC.md](pwa/SPEC.md)。
 
-```mermaid
-flowchart TD
-    App["knocker-client"] -->|无子命令| TUI["TUI"]
-    App -->|run| Daemon["守护进程"]
-    TUI --> Config["config.json"]
-    Daemon --> Config
-    TUI --> Labean["Labean HTTPS 接口"]
-    Daemon --> Labean
-    TUI --> Service["系统服务管理器"]
-    Service --> Daemon
-```
+## 2. 配置与守护状态
 
-## 2. 源码和构建
+Linux root 默认读 `/etc/knocker-client/config.json`。Linux 普通用户及 macOS 使用用户配置目录，Windows 默认使用 `%ProgramData%\knocker-client\config.json`。显式路径转成绝对路径并写入系统服务启动参数。Windows 首次启动可载入当前账户旧配置，引导保存到共享目录。Unix 配置和状态文件以 `0600` 写入，Windows 由 MSI 设置目录 ACL。配置和状态使用同目录临时文件完整写入后替换。
 
-Go 模块名为 `knocker-client`，支持 Go 1.23 及更新版本。直接依赖为 `github.com/charmbracelet/huh` 和 `github.com/kardianos/service`。
-
-| 文件 | 职责 |
-| --- | --- |
-| `main.go` | 入口、全局参数和子命令路由 |
-| `config.go` | 配置目录、读写和校验 |
-| `knock.go` | HTTP、地址校验、定期检测和续期 |
-| `service.go` | 系统服务生命周期及日志 |
-| `tui.go` | 初始化、配置编辑、状态和操作菜单 |
-| `console_windows.go` | Windows 原生控制台检测 |
-| `config_test.go`、`knock_test.go` | 配置与敲门逻辑单元测试 |
-| `.github/workflows/release.yml` | 交叉编译、校验和与 GitHub Release 发布 |
-| `README.md` | 下载、配置、使用和部署 |
-
-## 3. 配置
-
-默认调用 `os.UserConfigDir()` 并追加 `knocker-client/config.json`。显式指定的 `-c <path>` 转成绝对路径。服务工作目录与配置路径无关。
-
-| 平台 | 默认配置路径 |
-| --- | --- |
-| Linux | `$XDG_CONFIG_HOME/knocker-client/config.json`，通常为 `~/.config/knocker-client/config.json` |
-| macOS | `~/Library/Application Support/knocker-client/config.json` |
-| Windows | `%AppData%\knocker-client\config.json` |
-
-配置以 `0600` 保存。Windows 文件的实际访问权限由 NTFS ACL 决定。首次运行采用以下默认值。
+默认参数如下。
 
 ```json
 {
   "ip_url": "https://knock.m2kar.cn/ip",
   "on_url": "https://knock.m2kar.cn/all/on",
   "off_url": "https://knock.m2kar.cn/all/off",
-  "username": "rui",
+  "username": "",
   "password": "",
   "check_interval_sec": 60,
   "force_renew_sec": 14400,
@@ -60,36 +26,25 @@ Go 模块名为 `knocker-client`，支持 Go 1.23 及更新版本。直接依赖
 }
 ```
 
-## 4. 网络与守护循环
+每次检测结束后写入 `last_ip`、`last_success_at`、`last_check_at` 和 `last_error`。默认文件名为同目录 `state.json`，自定义配置文件名使用 `<配置文件>.state.json`。成功放行更新 IP 与时间，检测异常保留上次成功信息。CLI 和 TUI 显示最近检测及错误。菜单重绘仅读取本地状态，手动刷新 IP 超时为 3 秒，手动放行复用已查询的 IP。保存运行中服务的配置后，TUI 确认是否重启。
 
-- 三个端点均使用 HTTPS GET、Basic Auth 及 `User-Agent: knocker-client/1.0`。请求总超时 10 秒，TLS 握手超时 8 秒。关闭连接复用，开启 `force_ipv4` 时强制使用 `tcp4` 拨号。
-- 启动后立即查询 `ip_url`，预期响应体是一个公网单播 IP 地址。校验成功后请求 `on_url`。
-- 按 `check_interval_sec` 查询 IP。IP 变化、首次注册未成功，或距离上次成功放行满 `force_renew_sec` 时请求 `on_url`。仅在收到 HTTP 2xx 时更新上次成功的 IP 和时间。失败时记录 Warning 并在下一轮继续。
-- 默认停止守护进程时保留放行配置。启用 `off_on_exit` 时，正常退出流程会请求一次 `off_url`。
-- 手动 `knock` 先查询地址再放行。手动 `off` 直接请求注销接口。
+## 3. 网络与服务
 
-## 5. 系统服务及操作
+客户端通过 HTTPS GET 访问三个端点，使用 Basic Auth，禁用连接复用，默认强制 IPv4。请求上限 10 秒，TLS 握手上限 8 秒。错误提示区分认证、拒绝访问、DNS、连接拒绝和 TLS 证书问题。日志与状态不输出完整 URL 或密码。
 
-服务名为 `KnockerClient`，显示名为 `M2Kar Knocker Client`，描述为 `Automatically updates public IP whitelist on IP change.`。服务启动参数是 `-c <绝对配置路径> run`。
+服务启动立即查询并放行。后续在 IP 变化或满 4 小时时更新白名单。成功响应为 HTTP 2xx。失败后可在 5 秒、15 秒、30 秒各重试一次，再回到常规检查间隔，重试间隔不超过配置的检查间隔。可选退出时注销。
 
-Linux 使用系统级服务，Windows 使用 Windows Service，macOS 使用当前用户的 LaunchAgent（`UserService: true`，登录后启动）。安装并立即启动，卸载前停止。服务支持独立启停、重启与状态查询，日志交由操作系统接收。
+服务名为 `KnockerClient`。macOS 使用当前用户的 LaunchAgent，启动路径为 Bundle 内的核心程序。Windows 使用系统服务，各管理动作共用 UAC 权限提示。Linux 使用系统服务，安装器保留配置，并在运行中的服务升级失败时尝试恢复旧版。
 
-| 子命令 | 操作 |
-| --- | --- |
-| `run` | 运行守护循环 |
-| `knock` | 查询 IP 并放行 |
-| `off` | 注销放行 |
-| `install` | 安装并启动 |
-| `uninstall` | 停止并卸载 |
-| `start`、`stop`、`restart` | 控制服务 |
-| `status` | 查询服务状态 |
+## 4. 发行产物
 
-配置缺失或密码为空时，TUI 引导填写掩码密码和可选高级配置。保存后自动测试 IP 端点，并在服务尚未安装时询问是否安装。主界面实时显示配置路径、公网 IP 和服务状态，提供放行、注销、配置编辑、退出和对应于当前服务状态的管理选项。
+| 系统 | 架构 | 格式 |
+| --- | --- | --- |
+| macOS | amd64、arm64 | 每种架构一个 DMG |
+| Windows | amd64、arm64 | 每种架构一个 MSI |
+| Linux | amd64、arm64 | 每种架构一个裸静态 ELF |
+| Web | 通用 | 一个 PWA ZIP，仅含六个静态文件 |
 
-Windows 注册服务权限不足时提示右键以管理员身份运行；独立控制台启动 TUI 时，致命错误显示后等待回车。macOS 首次打开未公证下载文件的步骤见 README。
+图标以 `pwa/icon.svg` 为源文件。macOS 派生圆角留白图标和 ICNS，打包进含 Terminal 启动器的 Bundle。DMG 含应用及 Applications 链接，当前采用 Ad-hoc 签名。Windows 生成多尺寸 ICO、按架构嵌入 PE 资源。WiX MSI 安装到 Program Files，提供开始菜单、可选桌面快捷方式、系统 PATH、共享目录 ACL、覆盖升级和卸载服务清理。当前 Windows 产物未签名。
 
-## 6. 发布与验收
-
-推送 `v*` 标签或传入已有标签手动触发发布。单个 Ubuntu Runner 在 `CGO_ENABLED=0` 下交叉编译 Linux、macOS、Windows 的 amd64 和 arm64，共六种组合。使用 `go build -trimpath -ldflags="-s -w"`。Linux 额外提供 `.tar.gz`，macOS 和 Windows 提供 `.zip`，macOS ZIP 保留可执行权限。发布包含所有二进制和压缩包的 SHA-256 清单。
-
-本地验收至少执行 `go test ./...`，覆盖配置读写、IP 校验、IP 变更触发、四小时续期和失败重试，并验证六种目标组合均可交叉编译。
+发布流水线先运行 Go 竞态测试，再由 Ubuntu、macOS、Windows 并行构建。汇总步骤检查核心六个产物和一个 PWA ZIP，对最终产物生成并校验 `checksums.txt`，随下载对照表发布。手动运行可生成试跑资产。

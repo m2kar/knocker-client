@@ -1,75 +1,89 @@
 # knocker-client
 
-适用于自托管 Labean 的终端敲门客户端。在 Linux、macOS、Windows 上使用同一个程序完成配置、手动放行和后台服务管理。默认每 60 秒查询公网 IPv4，IP 变化或距上次成功放行满 4 小时时续期。
+Knocker Client 为自托管 Labean 自动更新公网 IP 白名单。Go 客户端支持手动放行、注销和后台保活，静态 PWA 适合从手机主屏幕打开。后台默认每 60 秒查询公网 IPv4，在 IP 变化或距上次成功放行满 4 小时时续期。
 
-## 下载
+## 下载与安装
 
-在 GitHub Releases 选择与设备匹配的压缩包。对照同一版本的 `checksums.txt` 校验 SHA-256，然后解压。Windows 服务程序建议放在管理员可写的安装目录。服务启动使用安装时记录的二进制绝对路径。
+在 [GitHub Releases](https://github.com/m2kar/knocker-client/releases) 下载对应架构的文件，并用同一发行版的 `checksums.txt` 核对 SHA-256。
 
-| 系统 | 处理器 | 压缩包 |
+| 系统 | 架构 | 文件 |
 | --- | --- | --- |
-| Windows | Intel / AMD 64 位 | `knocker-client-windows-amd64.zip` |
-| Windows | ARM64 | `knocker-client-windows-arm64.zip` |
-| macOS | Intel | `knocker-client-darwin-amd64.zip` |
-| macOS | Apple Silicon | `knocker-client-darwin-arm64.zip` |
-| Linux | x86-64 | `knocker-client-linux-amd64.tar.gz` |
-| Linux | ARM64 | `knocker-client-linux-arm64.tar.gz` |
+| macOS | Apple Silicon | `knocker-client-darwin-arm64.dmg` |
+| macOS | Intel | `knocker-client-darwin-amd64.dmg` |
+| Windows | x64 | `knocker-client-windows-amd64.msi` |
+| Windows | ARM64 | `knocker-client-windows-arm64.msi` |
+| Linux | x86-64 | `knocker-client-linux-amd64` |
+| Linux | ARM64 | `knocker-client-linux-arm64` |
+| Web / PWA | 通用 | `knocker-pwa-<tag>.zip` |
 
-## Windows 与 macOS
+### macOS
 
-1. Windows 双击解压后的 `.exe`。macOS 双击解压后的 Unix 可执行文件，或在终端直接运行。
-2. 确认用户名并填写密码。高级配置可修改端点、轮询间隔、强制续期间隔、IPv4 选项和退出行为。保存后自动查询公网 IP 验证连通性。
-3. 选择安装后台服务，或从主菜单执行手动放行。Windows 注册、启停和卸载系统服务使用管理员权限。请用同一 Windows 账户完成初始配置和提权安装。使用其他管理员账户提权时，可在提权终端通过 `-c <绝对路径> install` 指定原配置。
-4. macOS 使用当前用户的 `~/Library/LaunchAgents/KnockerClient.plist`，登录时自动启动，按当前用户安装即可。若 Finder 拦截已核验的发布文件，可尝试右键点击文件并选择“打开”。如果系统仍拦截，前往“系统设置 → 隐私与安全性”选择“仍要打开”，或仅对该文件执行 `xattr -d com.apple.quarantine ./knocker-client-darwin-arm64`。Intel Mac 将文件名替换成 amd64 版本。参见 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
+挂载 DMG，将 Knocker Client 拖到“应用程序”，再从“应用程序”打开。启动器会打开 Terminal 显示配置菜单。首次启动时，若系统请求允许 Knocker Client 操作 Terminal，请允许。
 
-手动放行和注销均可在 TUI 中完成。修改配置后，如后台服务正在运行，请在 TUI 中重启服务使修改生效。
-
-## Linux 部署
-
-下载后解压。以 amd64 为例，将程序安装到系统目录，再通过 TUI 填写账号和密码并选择安装服务。ARM64 部署将两处 `amd64` 替换为 `arm64`。
+发行版使用 Ad-hoc 签名。核对校验值后，若系统拦截应用，可尝试右键选择“打开”，或在“系统设置 → 隐私与安全性”选择“仍要打开”。也可仅移除这个应用的隔离属性。
 
 ```sh
-tar -xzf knocker-client-linux-amd64.tar.gz
-sudo install -m 0755 knocker-client-linux-amd64 /usr/local/bin/knocker-client
-sudo /usr/local/bin/knocker-client -c /etc/knocker-client/config.json
+xattr -dr com.apple.quarantine "/Applications/Knocker Client.app"
 ```
 
-如已安全准备好 `config.json`，可以用一条命令链完成复制和非交互安装。JSON 可按 [SPEC.md](SPEC.md) 中的默认模板填写。将用户名与密码留在配置文件，避免放进 shell 历史。
+当前用户可直接注册 LaunchAgent，服务在登录后运行。日志可在 Console 中按 `KnockerClient` 查找。
+
+### Windows
+
+双击 MSI，按向导安装，然后从开始菜单打开 Knocker Client。可在向导中添加桌面快捷方式。新开的 PowerShell 或 CMD 可以直接执行 `knocker-client`。本版 MSI 和程序均未做 Authenticode 签名，Windows 可能显示发布者未知。
+
+从日常使用的账户启动安装程序。安装器给该账户、Administrators 和 LocalSystem 分配共享配置访问权。日常编辑使用普通窗口，注册或控制服务时以管理员身份重新打开。旧版用户配置会在首次启动时提示保存到共享位置。若有此前从其他路径注册的服务，先用管理员终端卸载该服务，再从 MSI 安装目录中的程序重新注册。覆盖安装保留共享配置，之后可从 TUI 注册后台服务。
+
+### Linux
+
+公开仓库可通过直链安装或升级到最新版本。脚本自动选择架构、核对 SHA-256，并在更新正在运行的服务时暂停服务、原子替换程序、恢复服务。如新版启动失败且有旧版程序，脚本会尝试回滚。
 
 ```sh
-sudo install -m 0755 knocker-client-linux-amd64 /usr/local/bin/knocker-client &&
-sudo install -d -m 0700 /etc/knocker-client &&
-sudo install -m 0600 config.json /etc/knocker-client/config.json &&
-sudo /usr/local/bin/knocker-client -c /etc/knocker-client/config.json install
+curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh
 ```
 
-systemd 日志可用 `sudo journalctl -u KnockerClient.service -f` 查看。macOS 使用 Console 按 `KnockerClient` 查看系统日志，Windows 使用事件查看器的“应用程序”日志。
+指定版本或卸载。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh -s -- --version v0.3.0
+curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh -s -- --uninstall
+```
+
+本仓库为私有仓库时，登录后将对应 Linux 二进制、`checksums.txt` 和 [install.sh](scripts/install.sh) 下载到同一目录，再运行以下命令。脚本同样会执行 SHA-256 校验。
+
+```sh
+sudo sh install.sh --asset-dir .
+sudo sh install.sh --uninstall
+```
+
+初次安装运行 `sudo knocker-client`，填写账号后选择是否安装后台服务。Linux 系统级配置默认位于 `/etc/knocker-client/config.json`，卸载会保留配置和状态。systemd 日志可用 `sudo journalctl -u KnockerClient.service -f` 查看。
 
 ## 命令与配置
 
 ```text
-knocker-client [-c 配置文件] [run|knock|off|install|uninstall|start|stop|restart|status]
+knocker-client [-c 配置文件] [run|knock|off|install|uninstall|start|stop|restart|status|version]
 ```
 
-`-c` 放在子命令之前。守护进程启动时读取一次配置。无子命令进入 TUI。可用 `run` 在前台运行，按 Ctrl+C 退出。
+无子命令进入 TUI。`-c` 可放在子命令之前或之后。`--version` 和 `-v` 都可显示客户端版本。`status` 显示服务状态、最近检测和最近放行记录，以及最新异常。TUI 可手动刷新公网 IP，修改配置后可立即重启服务。
 
-| 系统 | 默认配置 |
+| 运行环境 | 默认配置 |
 | --- | --- |
-| Linux | `$XDG_CONFIG_HOME/knocker-client/config.json`，通常为 `~/.config/knocker-client/config.json` |
+| Linux root | `/etc/knocker-client/config.json` |
+| Linux 普通用户 | `$XDG_CONFIG_HOME/knocker-client/config.json`，通常为 `~/.config/knocker-client/config.json` |
 | macOS | `~/Library/Application Support/knocker-client/config.json` |
-| Windows | `%AppData%\knocker-client\config.json` |
+| Windows | `%ProgramData%\knocker-client\config.json` |
 
-密码以明文保存在本地配置中。Unix 文件以 `0600` 写入，Windows 配置目录需保持当前用户可访问的账户 ACL。配置中的 HTTPS 地址应指向你的 Labean 实例，IP 端点返回纯文本公网单播地址。服务通过系统信任库校验 TLS。关闭强制 IPv4 后可处理公网 IPv6。手动注销会影响共享当前公网 IP 的设备。守护进程正常退出时默认保留现有放行。
+旧版 Linux 系统服务如通过 `-c` 注册了其他路径，应继续用相同路径管理配置，或保存到新默认目录并重新注册服务。密码以明文保存在受文件权限保护的本地配置中。后台服务在配置文件旁保存不含凭证的 `state.json`。守护进程正常退出时默认保留放行。手动注销会影响共享当前公网 IP 的设备。
 
-## 手机与网页端
-
-Knocker PWA 随 Release 提供，可通过 Nginx 或 Caddy 托管，并添加到手机主屏幕。部署与安装步骤见 [PWA 使用说明](pwa/README.md)。
+手机或网页端的部署步骤见 [PWA 使用说明](pwa/README.md)。
 
 ## 构建与发布
 
+Go 1.23 或更新版本可编译客户端。无版本注入时显示 `dev`。
+
 ```sh
-go test ./...
+go test -race ./...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" .
 ```
 
-推送 `v*` 标签触发 GitHub Actions 发布，也可手动输入已有的版本标签触发。每个 Release 包含六种系统与架构的二进制、对应压缩包、两个 PWA 静态包和 SHA-256 清单。
+推送 `vMAJOR.MINOR.PATCH` 标签触发多平台构建与发布。GitHub Actions 也可通过现有标签执行试跑，将“Publish to GitHub Releases”留为关闭即可审阅试跑产物。对旧版本使用其标签上的历史工作流。原生安装包在 macOS 和 Windows runner 上生成。

@@ -36,6 +36,6 @@
 
 ## 5. 联合发布与验收
 
-标签发布流水线在原 Ubuntu Runner 完成 Go 交叉编译，并将上述六个文件打包为 `knocker-pwa-<version>.tar.gz` 与 `knocker-pwa-<version>.zip`。两个静态包与 Go 产物一并计入 `checksums.txt`，上传到同一个 GitHub Release。
+标签发布流水线使用 Linux、macOS、Windows runner 构建 Go 客户端，汇总任务将上述六个文件打包为 `knocker-pwa-<version>.zip`。静态包与 Go 产物一并计入 `checksums.txt`，上传到同一个 GitHub Release。
 
-验收包括静态文件语法、清单与 Service Worker 注册、放行触发和 401 暂停、离线缓存边界，以及发布 YAML 语法与压缩包内容。
+验收包括静态文件语法、清单与 Service Worker 注册、放行触发和 401 暂停、离线缓存边界，以及发布 YAML 语法与 ZIP 内容。

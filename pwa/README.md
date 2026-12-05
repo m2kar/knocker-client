@@ -1,10 +1,10 @@
 # Knocker PWA
 
-Knocker 是 knocker-client 的零构建网页模块。解压 Release 中的 `knocker-pwa-<version>.tar.gz` 或 `.zip` 到 HTTPS 站点根目录即可使用。压缩包内是六个运行文件，解压后 `index.html` 应直接位于站点根目录。
+Knocker 是 knocker-client 的零构建网页模块。解压 Release 中的 `knocker-pwa-<version>.zip` 到 HTTPS 站点根目录即可使用。压缩包内是六个运行文件，解压后 `index.html` 应直接位于站点根目录。
 
 ```sh
 sudo mkdir -p /var/www/knocker-pwa
-sudo tar -xzf knocker-pwa-v0.2.0.tar.gz -C /var/www/knocker-pwa
+sudo unzip knocker-pwa-v0.3.0.zip -d /var/www/knocker-pwa
 ```
 
 ## 接入接口
