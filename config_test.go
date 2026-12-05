@@ -110,3 +110,40 @@ func TestConfigPath(t *testing.T) {
 		t.Fatalf("override config path = %q, error %v", got, err)
 	}
 }
+
+func TestConfigureServer(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.hasEndpoints() || cfg.Username != "" || cfg.validateReady() == nil {
+		t.Fatal("expected first-run configuration to require a server and account")
+	}
+
+	for _, address := range []string{"", "http://example.org", "https://user:pass@example.org", "https://example.org/?x=1", "https://example.org/#section"} {
+		if cfg.setServerURL(address) == nil {
+			t.Errorf("accepted invalid service address %q", address)
+		}
+	}
+	base := "https://example.org:443/labean"
+	if err := cfg.setServerURL(" " + base + "/ "); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IPURL != base+"/ip" || cfg.OnURL != base+"/all/on" || cfg.OffURL != base+"/all/off" || cfg.serverURL() != base {
+		t.Fatalf("unexpected endpoints for %s", base)
+	}
+	cfg.Password = "test-password"
+	if cfg.validateReady() == nil {
+		t.Fatal("accepted configuration without username")
+	}
+	cfg.Username = "tester"
+	if err := cfg.validateReady(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.IPURL = "https://ip.example.org/check"
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := saveConfig(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadConfig(path)
+	if err != nil || got != cfg || got.serverURL() != "" {
+		t.Fatal("expected existing custom endpoints to be retained")
+	}
+}

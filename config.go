@@ -25,9 +25,7 @@ type config struct {
 }
 
 func defaultConfig() config {
-	const base = "https://knock.m2kar.cn"
 	return config{
-		IPURL: base + "/ip", OnURL: base + "/all/on", OffURL: base + "/all/off",
 		CheckIntervalSec: 60, ForceRenewSec: 14400, ForceIPv4: true,
 	}
 }
@@ -113,6 +111,30 @@ func validateEndpoint(raw string) error {
 	return nil
 }
 
+func (cfg *config) setServerURL(raw string) error {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if err := validateEndpoint(base); err != nil {
+		return err
+	}
+	if strings.Contains(base, "?") {
+		return errors.New("服务地址不能包含查询参数")
+	}
+	cfg.IPURL, cfg.OnURL, cfg.OffURL = base+"/ip", base+"/all/on", base+"/all/off"
+	return nil
+}
+
+func (cfg config) serverURL() string {
+	base, ok := strings.CutSuffix(cfg.IPURL, "/ip")
+	if ok && !strings.Contains(base, "?") && cfg.OnURL == base+"/all/on" && cfg.OffURL == base+"/all/off" {
+		return base
+	}
+	return ""
+}
+
+func (cfg config) hasEndpoints() bool {
+	return cfg.IPURL != "" && cfg.OnURL != "" && cfg.OffURL != ""
+}
+
 const maxIntervalSeconds = int64((1<<63 - 1) / int64(time.Second))
 
 func validateInterval(seconds int64) error {
@@ -133,8 +155,10 @@ func (cfg config) validateSettings() error {
 	for _, field := range []struct{ name, value string }{
 		{"ip_url", cfg.IPURL}, {"on_url", cfg.OnURL}, {"off_url", cfg.OffURL},
 	} {
-		if err := validateEndpoint(field.value); err != nil {
-			return fmt.Errorf("%s: %w", field.name, err)
+		if field.value != "" {
+			if err := validateEndpoint(field.value); err != nil {
+				return fmt.Errorf("%s: %w", field.name, err)
+			}
 		}
 	}
 	if cfg.Username != "" {
@@ -154,6 +178,9 @@ func (cfg config) validateSettings() error {
 func (cfg config) validateReady() error {
 	if err := cfg.validateSettings(); err != nil {
 		return err
+	}
+	if !cfg.hasEndpoints() {
+		return errors.New("服务地址未配置，请先无参数启动并填写 HTTPS 服务地址")
 	}
 	if cfg.Username == "" {
 		return errors.New("用户名为空，请先无参数启动并配置账号")

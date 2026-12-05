@@ -1,3 +1,8 @@
+## 本版变更
+
+- 首次启动需要填写自己的 HTTPS 服务地址、用户名和密码。已有配置可继续使用。
+- 仓库源码采用 MIT 许可证。
+
 ## 下载
 
 | 系统 | 架构 | 文件 |
@@ -18,14 +23,14 @@
 
 ## Linux 安装和卸载
 
-公开仓库可使用直链安装。
+使用直链安装或卸载。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/@TAG@/scripts/install.sh | sudo sh -s -- --version @TAG@
 curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/@TAG@/scripts/install.sh | sudo sh -s -- --uninstall
 ```
 
-私有仓库需登录后下载对应 Linux 二进制、`checksums.txt` 和 [install.sh](https://github.com/m2kar/knocker-client/blob/@TAG@/scripts/install.sh)，保存到同一目录后执行。
+离线安装时，将对应 Linux 二进制、`checksums.txt` 和 [install.sh](https://github.com/m2kar/knocker-client/blob/@TAG@/scripts/install.sh) 放到同一目录后执行。
 
 ```sh
 sudo sh install.sh --asset-dir .

@@ -42,7 +42,7 @@ download() {
     if command -v wget >/dev/null 2>&1; then
         wget -q -O "$2" "$1" && return
     fi
-    fail "下载失败：$1。私有仓库可先下载产物，再使用 --asset-dir。"
+    fail "下载失败：$1。也可先下载产物，再使用 --asset-dir。"
 }
 
 checksum() {

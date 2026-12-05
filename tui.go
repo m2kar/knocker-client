@@ -74,7 +74,7 @@ func runTUI(path string, cfg config, migrateLegacy bool) error {
 			options = append(options, huh.NewOption("启动后台自启服务", "start"),
 				huh.NewOption("卸载后台服务", "uninstall"))
 		}
-		options = append(options, huh.NewOption("修改账号密码与参数配置", "edit"),
+		options = append(options, huh.NewOption("修改服务地址、账号和配置", "edit"),
 			huh.NewOption("退出", "quit"))
 
 		description := fmt.Sprintf("配置文件  %s\n公网 IP   %s\n后台服务  %s\n%s",
@@ -163,6 +163,18 @@ func performServiceAction(s service.Service, action string) string {
 
 func editConfig(path string, current *config) error {
 	cfg := *current
+	base := cfg.serverURL()
+	serverField := huh.NewInput().Title("HTTPS 服务地址").Placeholder("https://knock.example.com").Value(&base)
+	if cfg.hasEndpoints() && base == "" {
+		serverField.Description("已配置独立的接口地址。留空保留，或填写新地址统一替换。")
+	}
+	serverField.Validate(func(value string) error {
+		if strings.TrimSpace(value) == "" && cfg.hasEndpoints() {
+			return nil
+		}
+		candidate := cfg
+		return candidate.setServerURL(value)
+	})
 	var password string
 	passwordField := huh.NewInput().Title("密码").EchoMode(huh.EchoModePassword).Value(&password)
 	if cfg.Password == "" {
@@ -177,12 +189,18 @@ func editConfig(path string, current *config) error {
 	}
 	var advanced bool
 	account := huh.NewGroup(
+		serverField,
 		huh.NewInput().Title("用户名").Value(&cfg.Username).Validate(validateUsername),
 		passwordField,
 		huh.NewConfirm().Title("修改高级配置？").Affirmative("修改").Negative("跳过").Value(&advanced),
 	)
 	if err := huh.NewForm(account).Run(); err != nil {
 		return err
+	}
+	if strings.TrimSpace(base) != "" {
+		if err := cfg.setServerURL(base); err != nil {
+			return err
+		}
 	}
 	if password != "" {
 		cfg.Password = password

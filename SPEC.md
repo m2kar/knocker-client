@@ -10,13 +10,13 @@
 
 Linux root 默认读 `/etc/knocker-client/config.json`。Linux 普通用户及 macOS 使用用户配置目录，Windows 默认使用 `%ProgramData%\knocker-client\config.json`。显式路径转成绝对路径并写入系统服务启动参数。Windows 首次启动可载入当前账户旧配置，引导保存到共享目录。Unix 配置和状态文件以 `0600` 写入，Windows 由 MSI 设置目录 ACL。配置和状态使用同目录临时文件完整写入后替换。
 
-默认参数如下。
+首次配置必须填写自托管 HTTPS 服务地址、用户名和密码。客户端按服务地址生成三个接口，支持部署前缀和高级端点覆盖。默认配置中的服务端点与账号字段为空。
 
 ```json
 {
-  "ip_url": "https://knock.m2kar.cn/ip",
-  "on_url": "https://knock.m2kar.cn/all/on",
-  "off_url": "https://knock.m2kar.cn/all/off",
+  "ip_url": "",
+  "on_url": "",
+  "off_url": "",
   "username": "",
   "password": "",
   "check_interval_sec": 60,

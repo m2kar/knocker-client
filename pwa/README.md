@@ -4,7 +4,7 @@ Knocker 是 knocker-client 的零构建网页模块。解压 Release 中的 `kno
 
 ```sh
 sudo mkdir -p /var/www/knocker-pwa
-sudo unzip knocker-pwa-v0.3.0.zip -d /var/www/knocker-pwa
+sudo unzip knocker-pwa-v0.4.0.zip -d /var/www/knocker-pwa
 ```
 
 ## 接入接口

@@ -36,7 +36,7 @@ xattr -dr com.apple.quarantine "/Applications/Knocker Client.app"
 
 ### Linux
 
-公开仓库可通过直链安装或升级到最新版本。脚本自动选择架构、核对 SHA-256，并在更新正在运行的服务时暂停服务、原子替换程序、恢复服务。如新版启动失败且有旧版程序，脚本会尝试回滚。
+可通过直链安装或升级到最新版本。脚本自动选择架构、核对 SHA-256，并在更新正在运行的服务时暂停服务、原子替换程序、恢复服务。如新版启动失败且有旧版程序，脚本会尝试回滚。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh
@@ -45,20 +45,22 @@ curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts
 指定版本或卸载。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh -s -- --version v0.3.0
+curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh -s -- --version v0.4.0
 curl -fsSL https://raw.githubusercontent.com/m2kar/knocker-client/master/scripts/install.sh | sudo sh -s -- --uninstall
 ```
 
-本仓库为私有仓库时，登录后将对应 Linux 二进制、`checksums.txt` 和 [install.sh](scripts/install.sh) 下载到同一目录，再运行以下命令。脚本同样会执行 SHA-256 校验。
+离线安装时，将对应 Linux 二进制、`checksums.txt` 和 [install.sh](scripts/install.sh) 放在同一目录，再运行以下命令。脚本同样会执行 SHA-256 校验。
 
 ```sh
 sudo sh install.sh --asset-dir .
 sudo sh install.sh --uninstall
 ```
 
-初次安装运行 `sudo knocker-client`，填写账号后选择是否安装后台服务。Linux 系统级配置默认位于 `/etc/knocker-client/config.json`，卸载会保留配置和状态。systemd 日志可用 `sudo journalctl -u KnockerClient.service -f` 查看。
+初次安装运行 `sudo knocker-client`，填写自己的 HTTPS 服务地址、用户名和密码，再选择是否安装后台服务。Linux 系统级配置默认位于 `/etc/knocker-client/config.json`，卸载会保留配置和状态。systemd 日志可用 `sudo journalctl -u KnockerClient.service -f` 查看。
 
 ## 命令与配置
+
+首次启动时，填写自托管服务的 HTTPS 地址、用户名和密码。服务地址可以包含部署前缀，例如 `https://knock.example.com/gateway`，客户端会在地址后追加 `/ip`、`/all/on` 和 `/all/off`。可在高级设置中分别指定各端点。已有配置会直接读取，也可通过 `-c` 使用自行准备的配置。
 
 ```text
 knocker-client [-c 配置文件] [run|knock|off|install|uninstall|start|stop|restart|status|version]
@@ -87,3 +89,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" .
 ```
 
 推送 `vMAJOR.MINOR.PATCH` 标签触发多平台构建与发布。GitHub Actions 也可通过现有标签执行试跑，将“Publish to GitHub Releases”留为关闭即可审阅试跑产物。对旧版本使用其标签上的历史工作流。原生安装包在 macOS 和 Windows runner 上生成。
+
+## 许可
+
+本项目使用 [MIT 许可证](LICENSE)。
