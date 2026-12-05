@@ -189,8 +189,19 @@ jobs:
           if (!(Test-Path $cfg) -or (& $exe --version) -ne "knocker-client $env:RELEASE_TAG") {
             throw "Installation is incomplete."
           }
-          $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          if ((Get-Acl $cfg).Sddl -notlike "*$user*") { throw "Missing installer account ACL." }
+          $sidType = [System.Security.Principal.SecurityIdentifier]
+          $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $acl = Get-Acl $cfg
+          $rules = $acl.GetAccessRules($true, $false, $sidType)
+          $modify = [System.Security.AccessControl.FileSystemRights]::Modify
+          $grant = $rules | Where-Object {
+            $_.IdentityReference -eq $user -and $_.AccessControlType -eq 'Allow' -and
+              ($_.FileSystemRights -band $modify) -eq $modify
+          }
+          if (!$grant) {
+            $rules | Format-Table IdentityReference, AccessControlType, FileSystemRights | Out-String | Write-Host
+            throw "The installer account lacks Modify permission."
+          }
           New-Service -Name KnockerClient -BinaryPathName ('"{0}" --version' -f $exe) | Out-Null
           Run-Installer "/x" $removeLog
           if ((Get-Service KnockerClient -ErrorAction SilentlyContinue) -or (Test-Path $exe)) {
