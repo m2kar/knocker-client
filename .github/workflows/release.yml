@@ -7,74 +7,244 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to build and publish, for example v1.0.0'
+        description: 'Existing tag to build, for example v0.3.0'
         required: true
         type: string
+      publish:
+        description: 'Publish to GitHub Releases'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  SOURCE_REF: refs/tags/${{ inputs.tag || github.ref_name }}
+
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-      CGO_ENABLED: '0'
     steps:
-      - name: Validate tag
+      - name: Validate release version
         shell: bash
         run: |
-          if [[ "$RELEASE_TAG" != v* || "$RELEASE_TAG" == */* ]] || ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
-            echo "Use a valid tag starting with v and containing no slashes." >&2
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$ ]]; then
+            echo "Expected vMAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+          if (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 || BASH_REMATCH[3] > 65535 )); then
+            echo "The version exceeds the Windows Installer version limits." >&2
             exit 1
           fi
       - uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: Verify
-        run: go test ./...
-      - name: Build and package
-        shell: bash
+      - name: Test Go code and validate shell scripts
+        run: |
+          go test -race ./...
+          sh -n scripts/install.sh
+          sh -n packaging/macos/KnockerLauncher
+          sh -n packaging/macos/package.sh
+
+  build-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Build static ELF
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
         run: |
           mkdir -p dist
-          for os in linux darwin windows; do
-            for arch in amd64 arm64; do
-              file="knocker-client-$os-$arch"
-              if [[ "$os" == windows ]]; then
-                file+=".exe"
-              fi
-              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$file" .
-              case "$os" in
-                linux) tar -C dist -czf "dist/$file.tar.gz" "$file" ;;
-                darwin|windows) zip -X -q -j "dist/${file%.exe}.zip" "dist/$file" ;;
-              esac
-            done
-          done
-      - name: Package PWA and verify checksums
+          file="dist/knocker-client-linux-$GOARCH"
+          go build -trimpath -ldflags="-s -w -X main.version=$RELEASE_TAG" -o "$file" .
+          file -b "$file" | grep 'statically linked'
+          if [[ "$GOARCH" == amd64 ]]; then
+            test "$("$file" --version)" = "knocker-client $RELEASE_TAG"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/knocker-client-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+
+  build-macos:
+    needs: test
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Install macOS packaging tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install librsvg create-dmg
+      - name: Build and verify Ad-hoc signed DMG
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: packaging/macos/package.sh "$RELEASE_TAG" "$TARGET_ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/knocker-client-darwin-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install WiX and resource tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $toolsDir = Join-Path $env:RUNNER_TEMP "knocker-tools"
+          New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
+          dotnet tool install --tool-path $toolsDir wix --version 5.0.2
+          & "$toolsDir/wix.exe" extension add "WixToolset.UI.wixext/5.0.2"
+          $env:GOBIN = $toolsDir
+          go install github.com/tc-hib/go-winres@v0.3.3
+          $archive = Join-Path $toolsDir "resvg.zip"
+          Invoke-WebRequest "https://github.com/linebender/resvg/releases/download/v0.50.0/resvg-win-x86_64.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne "e4817e40ac63d3eb5c9e5762526cf6cc91f0cc108de38cd09dd60be765184efd") {
+            throw "resvg checksum mismatch."
+          }
+          Expand-Archive $archive -DestinationPath $toolsDir
+          $resvg = Get-ChildItem $toolsDir -Recurse -Filter resvg.exe | Select-Object -First 1
+          if (!$resvg) { throw "resvg.exe is missing from the archive." }
+          Add-Content $env:GITHUB_PATH $toolsDir
+          Add-Content $env:GITHUB_PATH $resvg.DirectoryName
+      - name: Build MSI
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: ./packaging/windows/package.ps1 -Tag $env:RELEASE_TAG -Arch $env:TARGET_ARCH
+      - name: Test MSI install and service cleanup
+        if: matrix.arch == 'amd64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $msi = (Resolve-Path "dist/knocker-client-windows-amd64.msi").Path
+          $installLog = Join-Path $env:RUNNER_TEMP "knocker-install.log"
+          $removeLog = Join-Path $env:RUNNER_TEMP "knocker-remove.log"
+          function Run-Installer($operation, $log) {
+            $arguments = @($operation, ('"{0}"' -f $msi), "/qn", "/norestart", "/l*v", ('"{0}"' -f $log))
+            $result = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+            if ($result.ExitCode -ne 0) {
+              if (Test-Path $log) { Get-Content $log -Tail 100 }
+              throw "Windows Installer exited with $($result.ExitCode)."
+            }
+          }
+          Run-Installer "/i" $installLog
+          $exe = Join-Path $env:ProgramFiles "Knocker Client/knocker-client.exe"
+          $cfg = Join-Path $env:ProgramData "knocker-client"
+          if (!(Test-Path $cfg) -or (& $exe --version) -ne "knocker-client $env:RELEASE_TAG") {
+            throw "Installation is incomplete."
+          }
+          $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          if ((Get-Acl $cfg).Sddl -notlike "*$user*") { throw "Missing installer account ACL." }
+          New-Service -Name KnockerClient -BinaryPathName ('"{0}" --version' -f $exe) | Out-Null
+          Run-Installer "/x" $removeLog
+          if ((Get-Service KnockerClient -ErrorAction SilentlyContinue) -or (Test-Path $exe)) {
+            throw "Uninstall left the installed program or service."
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/knocker-client-windows-${{ matrix.arch }}.msi
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Package PWA and verify final assets
         shell: bash
         run: |
           pwa_files=(index.html style.css app.js manifest.json sw.js icon.svg)
-          pwa_name="knocker-pwa-$RELEASE_TAG"
-          tar -czf "dist/$pwa_name.tar.gz" -C pwa "${pwa_files[@]}"
-          zip -X -q -j "dist/$pwa_name.zip" "${pwa_files[@]/#/pwa/}"
+          zip -X -q -j "dist/knocker-pwa-$RELEASE_TAG.zip" "${pwa_files[@]/#/pwa/}"
           cd dist
-          sha256sum knocker-client-* knocker-pwa-* > checksums.txt
+          files=(knocker-client-linux-{amd64,arm64} knocker-client-darwin-{amd64,arm64}.dmg
+                 knocker-client-windows-{amd64,arm64}.msi "knocker-pwa-$RELEASE_TAG.zip")
+          for asset in "${files[@]}"; do test -s "$asset"; done
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq "${#files[@]}"
+          chmod +x knocker-client-linux-{amd64,arm64}
+          LC_ALL=C printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs sha256sum > checksums.txt
           sha256sum -c checksums.txt
-      - name: Publish
+      - name: Save dry-run assets
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ env.RELEASE_TAG }}
+          path: dist
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sed "s/@TAG@/$RELEASE_TAG/g" packaging/release-notes.md > "$RUNNER_TEMP/release-notes.md"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Knocker Client $RELEASE_TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" --repo "$GITHUB_REPOSITORY"
           fi
